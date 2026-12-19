@@ -14,9 +14,10 @@ The input integers are read with the standard library's C JSON scanner
 (the separators turned into commas make the input a JSON array), roads
 and heap entries are packed into single integers, and the heap is the C
 `_heapq`. Two shapes get a cheaper algorithm than the binary heap:
-dense small maps collapse parallel roads into a shortest-road matrix
-and run the O(N^2) Dijkstra, and maps whose road lengths are all at
-most 5 settle whole distance layers from dict buckets.
+dense maps (more roads than node pairs) collapse parallel roads into
+a shortest-road matrix and run the O(N^2) Dijkstra, and maps whose
+road lengths are all at most 5 settle whole distance layers with
+Dial's algorithm over six circular buckets.
 
 ## Run it
 

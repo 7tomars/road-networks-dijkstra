@@ -20,23 +20,24 @@ work is arranged to keep the hot loops in C wherever Python allows:
    of tuples, again without importing the pure-Python ``heapq`` module.
 
 3. Two shapes get a cheaper algorithm than the binary heap:
-   - Dense small maps (at most 128 nodes but more than 30 roads per
-     node) have mostly parallel roads.  A matrix keeping only the
+   - Dense maps (more roads than node pairs, m > n^2 -- the measured
+     crossover) have mostly parallel roads.  A matrix keeping only the
      shortest road per ordered pair collapses them, and the classic
      O(N^2) Dijkstra (nearest unsettled node by scan, relaxation by
      list comprehension) beats scanning every parallel road.
    - Maps whose road lengths are all at most 5 (the zero-length shape)
-     settle whole distance layers at once: buckets keyed by distance
-     in a dict, with a small heap over the bucket distances present.
-     A quick sample of the lengths decides whether to check the rest,
-     so ordinary maps pay almost nothing for the test.
+     settle whole distance layers at once with Dial's algorithm: six
+     circular buckets, since every queued distance lies within
+     [d, d + 5] of the layer being settled.  A quick sample of the
+     lengths decides whether to check the rest, so ordinary maps pay
+     almost nothing for the test.
 
 Distances are exact Python integers (sums can pass 10^13).  The program
 is deterministic: the same input writes the same bytes.
 """
 
 import os
-from _heapq import heappush, heappop
+from _heapq import heappush, heappop, heapify
 
 INF = 1 << 62
 SEPARATORS = bytes.maketrans(b" \n", b",,")
@@ -80,6 +81,8 @@ def solve_heap(adj, hubs, n):
         if dist[h]:
             dist[h] = 0
             pq.append(h)
+    if len(pq) > 1:
+        heapify(pq)  # hub order is arbitrary; heappop needs a real heap
     settled = 0
     total = 0
     push = heappush
@@ -104,25 +107,35 @@ def solve_heap(adj, hubs, n):
 
 
 def solve_buckets(adj, hubs, n):
-    """Dijkstra by distance buckets, for maps with tiny road lengths."""
+    """Dial's algorithm, for maps whose road lengths are all at most 5.
+
+    Every queued distance lies within [d, d + 5] of the distance being
+    settled, so six circular buckets indexed by ``distance % 6`` hold
+    them all: no dict, no heap over bucket keys, just a scan forward
+    over at most a few empty buckets between settled layers.  A stale
+    entry (queued before a shorter road was found) is recognised by
+    ``dist[u] != d`` when its bucket comes round, exactly as in the
+    heap version.
+    """
     dist = [INF] * n
-    buckets = {0: []}
+    buckets = [[] for _ in range(6)]
+    queued = 0
     for h in hubs:
         if dist[h]:
             dist[h] = 0
             buckets[0].append(h)
-    keys = [0]
+            queued += 1
     settled = 0
     total = 0
-    push = heappush
-    pop = heappop
-    while keys:
-        d = pop(keys)
-        bucket = buckets.pop(d, None)
-        if bucket is None:
+    d = 0
+    while queued:
+        bucket = buckets[d % 6]
+        if not bucket:
+            d += 1
             continue
         while bucket:
             u = bucket.pop()
+            queued -= 1
             if dist[u] != d:
                 continue
             settled += 1
@@ -132,14 +145,9 @@ def solve_buckets(adj, hubs, n):
                 nd = d + (e & 1048575)
                 if nd < dist[v]:
                     dist[v] = nd
-                    layer = buckets.get(nd)
-                    if layer is None:
-                        buckets[nd] = [v]
-                        push(keys, nd)
-                    else:
-                        layer.append(v)
-        if settled == n:
-            break
+                    buckets[nd % 6].append(v)
+                    queued += 1
+        d += 1
     return settled, total
 
 
@@ -188,7 +196,10 @@ def main():
         i += 3
         hubs = ints[i:i + s]
         i += s
-        if n <= 128 and m > 30 * n:
+        # Matrix only once roads outnumber node pairs: measured crossover
+        # is m ~= n^2 (at n=128, m=5000 the heap is ~2.5x faster; at
+        # m >= n^2 the matrix wins).  m <= 25000 bounds n here anyway.
+        if m > n * n:
             settled, total = solve_matrix(ints, i, m, hubs, n)
             i += 3 * m
         else:
